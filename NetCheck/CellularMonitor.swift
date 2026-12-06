@@ -77,7 +77,7 @@ final class CellularMonitor: ObservableObject {
             let radios = info.serviceCurrentRadioAccessTechnology ?? [:]
             for key in providers.keys.sorted() {
                 guard let carrier = providers[key] else { continue }
-                let name = carrier.carrierName
+                let name = carrier.carrierName ?? ""
                 let tech = Self.techName(radios[key] ?? "")
                 let parts = [name, tech].filter { !$0.isEmpty && $0 != "--" }
                 if !parts.isEmpty {
