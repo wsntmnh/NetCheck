@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 /// 手机信号检测：只关心蜂窝这一侧，不掺 Wi-Fi 的数据
 struct CellularCheckView: View {
@@ -9,7 +10,11 @@ struct CellularCheckView: View {
             VStack(spacing: 16) {
                 statusCard
                 qualityCard
-                adviceCard
+                liveCard
+                speedCard
+                dnsCard
+                eventsCard
+                historyCard
                 footnote
             }
             .padding(16)
@@ -52,13 +57,30 @@ struct CellularCheckView: View {
                         .clipShape(Capsule())
                 }
 
-                VStack(spacing: 8) {
-                    ForEach(Array(cellular.snapshot.carriers.enumerated()), id: \.offset) { item in
-                        row(item.offset == 0 ? "运营商" : "卡 \(item.offset + 1)", item.element)
+                ForEach(cellular.snapshot.carriers) { slot in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(slot.name)
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(slot.tech.isEmpty ? "—" : slot.tech)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.black.opacity(0.05))
+                                .clipShape(Capsule())
+                        }
+                        HStack(spacing: 14) {
+                            Text("MCC-MNC \(slot.mccmnc)")
+                            Text("国家 \(slot.country)")
+                        }
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
                     }
                     Divider()
-                    row("数据模式", cellular.snapshot.dataMode)
                 }
+
+                row("数据模式", cellular.snapshot.dataMode)
 
                 if !cellular.snapshot.isCellular {
                     Label("现在走的是 \(cellular.snapshot.pathDescription)，想测蜂窝信号请先关掉 Wi-Fi。", systemImage: "exclamationmark.triangle")
@@ -74,7 +96,7 @@ struct CellularCheckView: View {
         cellular.snapshot.isCellular ? .green : .blue
     }
 
-    // MARK: - 信号质量
+    // MARK: - 单次质量
 
     private var qualityCard: some View {
         card {
@@ -92,8 +114,7 @@ struct CellularCheckView: View {
                 }
 
                 if cellular.isMeasuring {
-                    ProgressView()
-                        .controlSize(.small)
+                    ProgressView().controlSize(.small)
                 }
 
                 if let quality = cellular.quality {
@@ -105,24 +126,10 @@ struct CellularCheckView: View {
                         row("丢包", "\(Int(quality.sample.lossRate * 100))%（\(quality.sample.lost)/\(max(quality.sample.sent, 1))）")
                         row("DNS 解析", quality.dnsMs.map { String(format: "%.0f ms", $0) } ?? "失败")
                     }
-
-                    Button {
-                        cellular.measure()
-                    } label: {
-                        HStack {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                            Text("再测一次")
-                            Spacer()
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.accentColor.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(cellular.isMeasuring)
+                    Text(quality.advice)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -154,31 +161,260 @@ struct CellularCheckView: View {
         }
     }
 
-    // MARK: - 建议
+    // MARK: - 实时监测
 
-    private var adviceCard: some View {
+    private var liveCard: some View {
         card {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("怎么处理")
-                    .font(.headline)
-                Text(cellular.quality?.advice ?? "测一次之后这里会给针对性的建议。")
-                    .font(.caption)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("实时监测")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        if cellular.isMonitoring {
+                            cellular.stopLiveMonitor()
+                        } else {
+                            cellular.startLiveMonitor()
+                        }
+                    } label: {
+                        Text(cellular.isMonitoring ? "停止" : "测 30 秒")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Text("每秒发一次探测，看延迟怎么抖、有没有断流。")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
 
-                Divider()
-
-                VStack(alignment: .leading, spacing: 6) {
-                    bullet("弱信号最明显的特征不是延迟高，而是抖动大、偶尔丢包。")
-                    bullet("地下室、电梯、车内金属壳里，任何机型都会掉格，先换位置再判断机器好坏。")
-                    bullet("5G 边缘覆盖下反复切换制式很耗电，设置里锁 4G 通常更稳。")
+                if !cellular.liveSamples.isEmpty {
+                    chart
+                    HStack(spacing: 16) {
+                        miniStat("采样", "\(cellular.liveTotal) 次")
+                        miniStat("断流", "\(cellular.liveLoss) 次")
+                        miniStat("最高", String(format: "%.0f ms", cellular.liveSamples.compactMap { $0 }.max() ?? 0))
+                    }
                 }
             }
         }
     }
 
+    private var chart: some View {
+        Chart {
+            ForEach(Array(cellular.liveSamples.enumerated()), id: \.offset) { item in
+                if let value = item.element {
+                    LineMark(x: .value("秒", item.offset),
+                             y: .value("延迟", value))
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    PointMark(x: .value("秒", item.offset),
+                              y: .value("延迟", 1))
+                        .symbolSize(26)
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .chartYAxisLabel("ms")
+        .frame(height: 150)
+    }
+
+    // MARK: - 测速
+
+    private var speedCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("上下行测速")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        cellular.runSpeed()
+                    } label: {
+                        Text(cellular.isSpeedTesting ? "测速中" : "开始")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(cellular.isSpeedTesting)
+                }
+
+                if cellular.isSpeedTesting {
+                    ProgressView().controlSize(.small)
+                }
+
+                if let speed = cellular.speed {
+                    HStack(spacing: 16) {
+                        miniStat("下载", speed.download.map { String(format: "%.1f Mbps", $0) } ?? "—")
+                        miniStat("上传", speed.upload.map { String(format: "%.1f Mbps", $0) } ?? "—")
+                    }
+                    if !speed.note.isEmpty {
+                        Text(speed.note)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !cellular.isSpeedTesting {
+                    Text("会用掉约 4MB 流量（下载 3MB + 上传 1MB），不限量套餐随便测，流量卡注意。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    // MARK: - DNS 对比
+
+    private var dnsCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("DNS 对比")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        cellular.testDNS()
+                    } label: {
+                        Text(cellular.isTestingDNS ? "测试中" : "测一次")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(cellular.isTestingDNS)
+                }
+
+                if cellular.dnsResults.isEmpty {
+                    Text("直接给 5 家公共 DNS 发查询包，比谁的响应快。DNS 慢会让每个网页开头都卡一下。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(Array(cellular.dnsResults.enumerated()), id: \.element.id) { item in
+                        HStack {
+                            Text("\(item.offset + 1)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 14, alignment: .leading)
+                            Text(item.element.label)
+                                .font(.caption)
+                            Spacer()
+                            Text(item.element.server)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                            Text(item.element.ms.map { String(format: "%.0f ms", $0) } ?? "超时")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(item.offset == 0 ? Color.green : Color.primary)
+                                .frame(width: 58, alignment: .trailing)
+                        }
+                    }
+                    if let best = cellular.dnsResults.first, let ms = best.ms {
+                        Text("当前最快是 \(best.label)（\(best.server)，\(Int(ms)) ms）。换 DNS 在 Wi-Fi 设置里改，蜂窝下多数机型改不了。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 连接事件
+
+    private var eventsCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("连接变化")
+                    .font(.headline)
+                if cellular.events.isEmpty {
+                    Text("还没有记录。切一次飞行模式或开关 Wi-Fi，这里会出现时间线。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(cellular.events.prefix(6))) { event in
+                        HStack {
+                            Text(event.date.formatted(date: .omitted, time: .standard))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                            Text(event.text)
+                                .font(.caption)
+                            Spacer()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 历史
+
+    private var historyCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("历史记录")
+                        .font(.headline)
+                    Spacer()
+                    if !cellular.history.isEmpty {
+                        ShareLink(item: reportText) {
+                            Label("导出", systemImage: "square.and.arrow.up")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                }
+
+                if cellular.history.isEmpty {
+                    Text("每次测量会自动存一条，最多保留 20 条。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(cellular.history.prefix(8))) { record in
+                        HStack(spacing: 10) {
+                            Text(record.date.formatted(date: .omitted, time: .shortened))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 62, alignment: .leading)
+                            Text(record.grade)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(color(for: record.level))
+                            Spacer()
+                            Text(String(format: "%.0f ms · 抖 %.0f · 丢 %.0f%%",
+                                        record.avg, record.jitter, record.loss * 100))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var reportText: String {
+        var lines = ["网络体检 · 手机信号记录"]
+        lines.append("运营商：\(cellular.snapshot.carriers.map { $0.summary }.joined(separator: " / "))")
+        lines.append("出口：\(cellular.snapshot.pathDescription)")
+        for record in cellular.history {
+            var line = record.date.formatted(date: .numeric, time: .shortened)
+            line += "  \(record.grade)  平均\(Int(record.avg))ms  抖动\(Int(record.jitter))ms  丢包\(Int(record.loss * 100))%"
+            if let down = record.download {
+                line += "  下\(String(format: "%.1f", down))Mbps"
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func color(for level: Int) -> Color {
+        switch level {
+        case 0, 1: return .red
+        case 2: return .orange
+        case 3: return .blue
+        default: return .green
+        }
+    }
+
     private var footnote: some View {
-        Text("iOS 不向 App 开放 dBm / RSRP 数值，只有系统状态栏能看到格数。这里的强弱判断来自实测的延迟、抖动和丢包，比格数更贴近实际体验。")
+        Text("iOS 不向 App 开放 dBm / RSRP、频段、小区号、漫游状态这些底层数据，所以强弱按实测延迟、抖动、丢包判断，比格数更贴近实际体验。")
             .font(.caption2)
             .foregroundStyle(.tertiary)
             .multilineTextAlignment(.center)
@@ -188,16 +424,15 @@ struct CellularCheckView: View {
 
     // MARK: - 组件
 
-    private func bullet(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Text("·")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(text)
+    private func miniStat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {

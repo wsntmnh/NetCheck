@@ -16,6 +16,8 @@
 		A10000000000000000000108 /* DeviceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* DeviceDetailView.swift */; };
 		A10000000000000000000109 /* CellularMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B /* CellularMonitor.swift */; };
 		A10000000000000000000111 /* CellularCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000D /* CellularCheckView.swift */; };
+		A10000000000000000000113 /* SpeedTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000F /* SpeedTest.swift */; };
+		A10000000000000000000112 /* DNSTester.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000E /* DNSTester.swift */; };
 		A10000000000000000000110 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000C /* HomeView.swift */; };
 		A10000000000000000000106 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
@@ -30,6 +32,8 @@
 		A1000000000000000000000A /* DeviceDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDetailView.swift; sourceTree = "<group>"; };
 		A1000000000000000000000B /* CellularMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellularMonitor.swift; sourceTree = "<group>"; };
 		A1000000000000000000000D /* CellularCheckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellularCheckView.swift; sourceTree = "<group>"; };
+		A1000000000000000000000F /* SpeedTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedTest.swift; sourceTree = "<group>"; };
+		A1000000000000000000000E /* DNSTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DNSTester.swift; sourceTree = "<group>"; };
 		A1000000000000000000000C /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		A10000000000000000000004 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -67,6 +71,8 @@
 				A1000000000000000000000A /* DeviceDetailView.swift */,
 				A1000000000000000000000B /* CellularMonitor.swift */,
 				A1000000000000000000000D /* CellularCheckView.swift */,
+				A1000000000000000000000F /* SpeedTest.swift */,
+				A1000000000000000000000E /* DNSTester.swift */,
 				A1000000000000000000000C /* HomeView.swift */,
 				A10000000000000000000004 /* Assets.xcassets */,
 				A10000000000000000000005 /* Info.plist */,
@@ -161,6 +167,8 @@
 				A10000000000000000000108 /* DeviceDetailView.swift in Sources */,
 				A10000000000000000000109 /* CellularMonitor.swift in Sources */,
 				A10000000000000000000111 /* CellularCheckView.swift in Sources */,
+				A10000000000000000000113 /* SpeedTest.swift in Sources */,
+				A10000000000000000000112 /* DNSTester.swift in Sources */,
 				A10000000000000000000110 /* HomeView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -229,7 +237,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
@@ -239,7 +247,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 3.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.shidongliang.netcheck;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -254,7 +262,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
@@ -264,7 +272,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 3.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.shidongliang.netcheck;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
