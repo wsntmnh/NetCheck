@@ -206,7 +206,11 @@ final class NetCheckEngine: ObservableObject {
         var headline = "网络状态良好，卡顿更可能来自服务端或对端"
         var level: CheckLevel = .good
 
-        if gateBad {
+        if gateway.isEmpty {
+            headline = "网关完全不通，先检查本地网络权限或路由器隔离"
+            level = .bad
+            score = min(score, 30)
+        } else if gateBad {
             headline = "问题在 Wi-Fi 最后一跳，先别怀疑宽带"
             level = .bad
             suggestions.insert("把路由器 5GHz 固定到 149 信道、频宽 80MHz（别用 auto，auto 常挑到和邻居重叠的 36-64）", at: 0)
