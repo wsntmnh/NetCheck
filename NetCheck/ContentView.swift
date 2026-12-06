@@ -1,14 +1,12 @@
 import SwiftUI
 
-struct ContentView: View {
+struct WiFiCheckView: View {
     @StateObject private var engine = NetCheckEngine()
     @StateObject private var scanner = LANScanner()
     @State private var selectedDevice: LANDevice?
-    @StateObject private var cellular = CellularMonitor()
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 VStack(spacing: 16) {
                     if engine.isRunning {
                         runningCard
@@ -16,7 +14,6 @@ struct ContentView: View {
                     if let report = engine.report {
                         summaryCard(report)
                         networkCard(report)
-                        cellularCard
                         devicesCard
                         latencyCard(report)
                         findingsCard(report)
@@ -28,7 +25,7 @@ struct ContentView: View {
                 .padding(16)
             }
             .background(Color(red: 0.96, green: 0.97, blue: 0.98).ignoresSafeArea())
-            .navigationTitle("网络体检")
+            .navigationTitle("Wi-Fi 检测")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -39,7 +36,6 @@ struct ContentView: View {
                     }
                     .disabled(engine.isRunning)
                 }
-            }
         }
         .sheet(item: $selectedDevice) { device in
             DeviceDetailView(device: device)
@@ -278,108 +274,6 @@ struct ContentView: View {
     }
 
 
-
-    // MARK: - 手机网络
-
-    private var cellularCard: some View {
-        card {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("手机网络")
-                        .font(.headline)
-                    Spacer()
-                    Text(cellular.snapshot.pathDescription)
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.12))
-                        .clipShape(Capsule())
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(cellular.snapshot.carriers.enumerated()), id: \.offset) { item in
-                        infoRow(item.offset == 0 ? "运营商" : "卡 \(item.offset + 1)", item.element)
-                    }
-                    infoRow("数据模式", cellular.snapshot.dataMode)
-                }
-
-                Divider()
-
-                HStack(alignment: .center, spacing: 14) {
-                    signalBars
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let quality = cellular.quality {
-                            Text(quality.grade)
-                                .font(.subheadline.weight(.semibold))
-                            Text("平均 \(Int(quality.sample.avg)) ms · 抖动 \(Int(quality.sample.stddev)) ms · 丢包 \(Int(quality.sample.lossRate * 100))%")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text(cellular.isMeasuring ? "正在测量…" : "还没测过")
-                                .font(.subheadline.weight(.semibold))
-                            Text("点右侧按钮测一次，看当前链路强弱")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Button {
-                        cellular.measure()
-                    } label: {
-                        Text(cellular.isMeasuring ? "测量中" : "测一次")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(cellular.isMeasuring)
-                }
-
-                if cellular.isMeasuring {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-
-                if let quality = cellular.quality {
-                    VStack(spacing: 6) {
-                        infoRow("DNS 解析", quality.dnsMs.map { String(format: "%.0f ms", $0) } ?? "失败")
-                        infoRow("最差一次", String(format: "%.0f ms", quality.sample.maxValue))
-                    }
-                    Text(quality.advice)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Text(cellular.snapshot.isCellular
-                     ? "iOS 不开放 dBm 数值，强弱按实测延迟、抖动、丢包判断。"
-                     : "现在走的是 Wi-Fi，想测蜂窝信号请先关掉 Wi-Fi。")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var signalBars: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(0..<4, id: \.self) { index in
-                let filled = (cellular.quality?.level ?? 0) > index
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(filled ? barColor : Color.black.opacity(0.10))
-                    .frame(width: 6, height: 8 + CGFloat(index) * 6)
-            }
-        }
-        .frame(height: 30, alignment: .bottom)
-    }
-
-    private var barColor: Color {
-        guard let level = cellular.quality?.level else { return .gray }
-        switch level {
-        case 0, 1: return .red
-        case 2: return .orange
-        default: return .green
-        }
-    }
 
     // MARK: - 本网设备
 
