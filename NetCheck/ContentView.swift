@@ -289,6 +289,9 @@ struct WiFiCheckView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
+                        Text("设备名来自 Bonjour / UPnP / NetBIOS，MAC 来自本机 ARP 缓存")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
                     }
                     Spacer()
                     Button {
@@ -415,6 +418,11 @@ struct WiFiCheckView: View {
         }
         if !device.detailHint.isEmpty {
             parts.append(device.detailHint)
+        } else if let vendor = device.vendor, vendor != device.name {
+            parts.append(vendor)
+        }
+        if let mac = device.mac {
+            parts.append(mac)
         }
         return parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
     }

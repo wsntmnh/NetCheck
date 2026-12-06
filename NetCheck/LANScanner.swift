@@ -313,6 +313,20 @@ final class LANScanner: ObservableObject {
     private func commit(_ list: [LANDevice], gateway: String?) {
         guard !cancelled else { return }
         var final = list
+        let arp = ARPTable.entries()
+        for index in final.indices {
+            guard let mac = arp[final[index].ip] else { continue }
+            final[index].mac = mac
+            let vendor = MACVendor.vendor(for: mac)
+            final[index].vendor = vendor
+            if final[index].kind == .unknown || final[index].kind == .camera,
+               let guess = MACVendor.kind(for: mac), guess != final[index].kind {
+                final[index].kind = guess
+            }
+            if final[index].name == nil, let vendor {
+                final[index].name = vendor
+            }
+        }
         var fresh = 0
         for index in final.indices {
             let isNew = !knownBefore.isEmpty && !knownBefore.contains(final[index].ip)
@@ -368,6 +382,8 @@ final class LANScanner: ObservableObject {
         for device in devices {
             var parts = ["- \(device.ip)", device.displayName, device.kind.rawValue]
             if !device.ports.isEmpty { parts.append("端口 " + device.ports.map(String.init).joined(separator: ",")) }
+            if let mac = device.mac { parts.append("MAC " + mac) }
+            if let vendor = device.vendor { parts.append(vendor) }
             if device.isNew { parts.append("新设备") }
             if let mac = device.mac { parts.append("MAC " + mac) }
             lines.append(parts.joined(separator: " | "))
