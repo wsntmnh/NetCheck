@@ -32,11 +32,18 @@ struct LANDevice: Identifiable, Equatable {
     var name: String?
     var ports: [Int]
     var kind: Kind
+    var serviceType: String?
+    var latency: Double?
 
     var displayName: String { name ?? kind.rawValue }
+
+    var latencyText: String {
+        guard let latency else { return "—" }
+        return String(format: "%.0f ms", latency)
+    }
 }
 
-/// 扫描同一 Wi-Fi 下的设备：先听 Bonjour 广播拿名字，再逐个地址试探常见端口
+/// 扫描同一 Wi-Fi 下的设备：先听 Bonjour 广播拿名字，再并行试探常见端口
 final class LANScanner: ObservableObject {
     @Published private(set) var devices: [LANDevice] = []
     @Published private(set) var isScanning = false
@@ -45,10 +52,29 @@ final class LANScanner: ObservableObject {
     @Published private(set) var subnet = ""
 
     private var lookup: BonjourLookup?
+    private var cancelled = false
+    private let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "netcheck.probe"
+        queue.maxConcurrentOperationCount = 32
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
 
-    /// 家用设备上最常见的一批端口，命中三个就停，控制总耗时
-    private static let probePorts: [Int] = [80, 443, 22, 62078, 445, 5000, 7000,
-                                            9100, 631, 554, 8008, 8009, 8080, 139, 515]
+    /// 第一轮只摸这几个最可能应答的端口，先把「有设备」找出来
+    private static let quickPorts: [Int] = [80, 443, 445, 62078, 9100, 22]
+    /// 第二轮再补充，用来判断设备类型
+    private static let extraPorts: [Int] = [554, 5000, 7000, 8008, 8009, 8080, 631, 139, 515]
+
+    func cancel() {
+        guard isScanning else { return }
+        cancelled = true
+        queue.cancelAllOperations()
+        lookup?.cancel()
+        lookup = nil
+        isScanning = false
+        stage = "已取消"
+    }
 
     func scan() {
         guard !isScanning else { return }
@@ -59,85 +85,108 @@ final class LANScanner: ObservableObject {
             return
         }
 
+        cancelled = false
         isScanning = true
         devices = []
         progress = 0
         subnet = "\(ip) · \(mask)"
-        stage = "正在听局域网里的服务广播…"
+        stage = "正在听局域网广播…"
 
         let lookup = BonjourLookup()
         self.lookup = lookup
-        lookup.start(seconds: 3.0) { [weak self] mapping in
-            guard let self else { return }
+        lookup.start(seconds: 2.5) { [weak self] mapping in
+            guard let self, !self.cancelled else { return }
             self.stage = "扫描 \(hosts.count) 个地址…"
-            self.runTCPScan(hosts: hosts, gateway: snapshot.gateway, serviceMap: mapping)
+            self.runProbe(hosts: hosts, gateway: snapshot.gateway, serviceMap: mapping)
         }
     }
 
-    private final class Box<T> {
-        var value: T
-        init(_ value: T) { self.value = value }
-    }
-
-    private func runTCPScan(hosts: [String],
-                            gateway: String?,
-                            serviceMap: [String: (name: String, type: String)]) {
+    private func runProbe(hosts: [String],
+                          gateway: String?,
+                          serviceMap: [String: (name: String, type: String)]) {
         let lock = NSLock()
-        let results = Box<[String: [Int]]>([:])
+        let found = Box<[String: (ports: [Int], latency: Double)]>([:])
         let group = DispatchGroup()
-        let semaphore = DispatchSemaphore(value: 40)
         let total = max(hosts.count, 1)
         let finished = Box(0)
 
         for host in hosts {
-            semaphore.wait()
             group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                let ports = LANScanner.openPorts(host: host)
+            queue.addOperation { [weak self] in
+                guard let self, !self.cancelled else {
+                    group.leave()
+                    return
+                }
+                let quick = Self.probe(host: host, ports: Self.quickPorts, timeout: 0.15)
+                var ports = quick.ports
+                if !quick.ports.isEmpty {
+                    // 只有活着的设备才做第二轮，省掉绝大多数等待
+                    let extra = Self.probe(host: host, ports: Self.extraPorts, timeout: 0.18)
+                    ports.append(contentsOf: extra.ports)
+                }
+
                 lock.lock()
-                if !ports.isEmpty { results.value[host] = ports }
+                if !ports.isEmpty {
+                    found.value[host] = (Array(Set(ports)).sorted(), quick.latency)
+                }
                 lock.unlock()
+
                 DispatchQueue.main.async {
                     finished.value += 1
-                    self.progress = min(1, Double(finished.value) / Double(total))
+                    let ratio = Double(finished.value) / Double(total)
+                    // 进度少报几次，别用 254 次刷新拖住界面
+                    if ratio - self.progress > 0.005 || ratio >= 1 {
+                        self.progress = min(1, ratio)
+                    }
                 }
-                semaphore.signal()
                 group.leave()
             }
         }
 
-        group.notify(queue: .main) {
-            var list: [LANDevice] = []
-            for (host, ports) in results.value {
-                let service = serviceMap[host]
-                list.append(LANDevice(ip: host,
-                                      name: service?.name,
-                                      ports: ports,
-                                      kind: LANScanner.kind(ports: ports, service: service?.type)))
-            }
-            // 网关即使没开任何常见端口也要列出来
-            if let gateway, !list.contains(where: { $0.ip == gateway }) {
-                list.append(LANDevice(ip: gateway,
-                                      name: serviceMap[gateway]?.name ?? "路由器",
-                                      ports: [],
-                                      kind: .router))
-            }
-            list.sort { (NetworkInfo.ipv4ToUInt($0.ip) ?? 0) < (NetworkInfo.ipv4ToUInt($1.ip) ?? 0) }
+        group.notify(queue: .main) { [weak self] in
+            guard let self, !self.cancelled else { return }
+            self.finish(gateway: gateway, serviceMap: serviceMap, raw: found.value)
+        }
+    }
 
-            self.devices = list
-            self.isScanning = false
-            self.progress = 1
-            if list.count <= 1 && list.allSatisfy({ $0.kind == .router }) {
-                self.stage = "只看到网关，可能开了「访客网络隔离」"
-            } else {
-                self.stage = "发现 \(list.count) 台设备"
-            }
+    private func finish(gateway: String?,
+                        serviceMap: [String: (name: String, type: String)],
+                        raw: [String: (ports: [Int], latency: Double)]) {
+        var list: [LANDevice] = []
+        for (host, info) in raw {
+            let service = serviceMap[host]
+            list.append(LANDevice(ip: host,
+                                  name: service?.name,
+                                  ports: info.ports,
+                                  kind: Self.kind(ports: info.ports, service: service?.type),
+                                  serviceType: service?.type,
+                                  latency: info.latency))
+        }
+        if let gateway, !list.contains(where: { $0.ip == gateway }) {
+            list.append(LANDevice(ip: gateway,
+                                  name: serviceMap[gateway]?.name ?? "路由器",
+                                  ports: [],
+                                  kind: .router,
+                                  serviceType: serviceMap[gateway]?.type,
+                                  latency: nil))
+        }
+        list.sort { (NetworkInfo.ipv4ToUInt($0.ip) ?? 0) < (NetworkInfo.ipv4ToUInt($1.ip) ?? 0) }
+
+        devices = list
+        isScanning = false
+        progress = 1
+        if list.isEmpty {
+            stage = "没扫到设备，可能开了访客网络隔离"
+        } else if list.count == 1 && list[0].kind == .router {
+            stage = "只看到网关，可能开了访客网络隔离"
+        } else {
+            stage = "发现 \(list.count) 台设备"
         }
     }
 
     // MARK: - 地址枚举
 
-    /// 只扫本机所在的 /24，掩码再大也不往外扩，避免几十秒的无效扫描
+    /// 只扫本机所在的 /24，掩码再大也不往外扩
     static func hostList(ip: String, mask: String) -> [String]? {
         guard let ipValue = NetworkInfo.ipv4ToUInt(ip),
               let maskValue = NetworkInfo.ipv4ToUInt(mask), maskValue != 0 else { return nil }
@@ -158,15 +207,21 @@ final class LANScanner: ObservableObject {
 
     // MARK: - 端口探测
 
-    static func openPorts(host: String) -> [Int] {
+    static func probe(host: String, ports: [Int], timeout: TimeInterval)
+        -> (ports: [Int], latency: Double) {
         var open: [Int] = []
-        for port in probePorts {
-            if canConnect(host: host, port: port, timeout: 0.30) {
+        var latency: Double = 0
+        for port in ports {
+            let started = Date()
+            if canConnect(host: host, port: port, timeout: timeout) {
                 open.append(port)
-                if open.count >= 3 { break }
+                if latency == 0 {
+                    latency = Date().timeIntervalSince(started) * 1000
+                }
+                if open.count >= 2 { break }
             }
         }
-        return open
+        return (open, latency)
     }
 
     private static func canConnect(host: String, port: Int, timeout: TimeInterval) -> Bool {
@@ -221,46 +276,91 @@ final class LANScanner: ObservableObject {
         if ports.contains(80) || ports.contains(443) || ports.contains(8080) { return .camera }
         return .unknown
     }
+
+    /// 端口用途，详情页用
+    static func portName(_ port: Int) -> String {
+        switch port {
+        case 80: return "HTTP 网页管理"
+        case 443: return "HTTPS 网页管理"
+        case 22: return "SSH 远程登录"
+        case 139: return "NetBIOS 共享"
+        case 445: return "SMB 共享 / NAS"
+        case 515: return "LPD 打印"
+        case 554: return "RTSP 视频流"
+        case 631: return "IPP 打印"
+        case 5000, 7000: return "AirPlay 投屏"
+        case 8008, 8009: return "Chromecast"
+        case 8080: return "备用网页端口"
+        case 9100: return "原始打印"
+        case 62078: return "iPhone 同步服务"
+        default: return "未知服务"
+        }
+    }
+
+    private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
 }
 
-/// 用 Bonjour 摸一圈局域网，拿到「名字 + 服务类型」，后面和 IP 对上号
+/// 在独立线程的 RunLoop 里跑 Bonjour，避免占用主线程
 final class BonjourLookup: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
-    private var browsers: [NetServiceBrowser] = []
+    private var browser: NetServiceBrowser?
     private var services: [NetService] = []
     private var mapping: [String: (name: String, type: String)] = [:]
     private var completion: (([String: (name: String, type: String)]) -> Void)?
-    private var finished = false
+    private var thread: Thread?
+    private var endAt = Date()
+    private var stopped = false
 
     private static let types = ["_http._tcp.", "_airplay._tcp.", "_raop._tcp.", "_googlecast._tcp.",
                                 "_ipp._tcp.", "_smb._tcp.", "_ssh._tcp.", "_hap._tcp.", "_printer._tcp."]
 
     func start(seconds: TimeInterval, completion: @escaping ([String: (name: String, type: String)]) -> Void) {
         self.completion = completion
-        let browser = NetServiceBrowser()
-        browser.delegate = self
-        browsers.append(browser)
-        for type in Self.types {
-            browser.searchForServices(ofType: type, inDomain: "local.")
+        endAt = Date().addingTimeInterval(seconds)
+
+        let thread = Thread { [weak self] in
+            guard let self else { return }
+            let browser = NetServiceBrowser()
+            browser.delegate = self
+            self.browser = browser
+            for type in Self.types {
+                browser.searchForServices(ofType: type, inDomain: "local.")
+            }
+            let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+                guard let self, Date() >= self.endAt else { return }
+                self.stopRunLoop()
+            }
+            RunLoop.current.add(timer, forMode: .common)
+            RunLoop.current.run()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            self?.finish()
-        }
+        thread.name = "netcheck.bonjour"
+        thread.qualityOfService = .utility
+        self.thread = thread
+        thread.start()
     }
 
-    private func finish() {
-        guard !finished else { return }
-        finished = true
-        browsers.forEach { $0.stop() }
-        services.forEach { $0.stop() }
-        browsers.removeAll()
-        services.removeAll()
-        completion?(mapping)
+    func cancel() {
+        stopped = true
+        stopRunLoop()
+    }
+
+    private func stopRunLoop() {
+        guard completion != nil else { return }
+        browser?.stop()
+        browser = nil
+        let map = mapping
+        let callback = completion
         completion = nil
+        DispatchQueue.main.async { callback?(map) }
+        CFRunLoopStop(CFRunLoopGetCurrent())
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        guard !stopped else { return }
         service.delegate = self
-        service.resolve(withTimeout: 1.5)
+        service.resolve(withTimeout: 1.2)
         services.append(service)
     }
 

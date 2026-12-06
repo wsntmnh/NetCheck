@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var engine = NetCheckEngine()
     @StateObject private var scanner = LANScanner()
+    @State private var selectedDevice: LANDevice?
 
     var body: some View {
         NavigationStack {
@@ -37,6 +38,9 @@ struct ContentView: View {
                     .disabled(engine.isRunning)
                 }
             }
+        }
+        .sheet(item: $selectedDevice) { device in
+            DeviceDetailView(device: device)
         }
         .task {
             if engine.report == nil && !engine.isRunning {
@@ -288,17 +292,20 @@ struct ContentView: View {
                     }
                     Spacer()
                     Button {
-                        scanner.scan()
+                        if scanner.isScanning {
+                            scanner.cancel()
+                        } else {
+                            scanner.scan()
+                        }
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                            Text(scanner.isScanning ? "扫描中" : "扫描")
+                            Image(systemName: scanner.isScanning ? "stop.circle" : "dot.radiowaves.left.and.right")
+                            Text(scanner.isScanning ? "取消" : "扫描")
                         }
                         .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(scanner.isScanning)
                 }
 
                 if scanner.isScanning {
@@ -315,6 +322,9 @@ struct ContentView: View {
 
                 ForEach(scanner.devices) { device in
                     VStack(spacing: 6) {
+                        Button {
+                            selectedDevice = device
+                        } label: {
                         HStack(spacing: 10) {
                             Image(systemName: device.kind.symbol)
                                 .font(.system(size: 14))
@@ -332,7 +342,13 @@ struct ContentView: View {
                             Text(device.kind.rawValue)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
                         }
+                        .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         if device.id != scanner.devices.last?.id {
                             Divider()
                         }
@@ -341,7 +357,7 @@ struct ContentView: View {
                 }
 
                 if !scanner.devices.isEmpty {
-                    Text("只测常见端口，扫不到不代表没有设备；开了访客网络隔离或防火墙的会漏。")
+                    Text("点任意一台看详情；只测常见端口，扫不到不代表没有设备，开了访客隔离或防火墙的会漏。")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
