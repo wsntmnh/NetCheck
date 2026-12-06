@@ -12,7 +12,7 @@
 		A10000000000000000000103 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* ContentView.swift */; };
 		A10000000000000000000104 /* Ping.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* Ping.swift */; };
 		A10000000000000000000105 /* NetCheckEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* NetCheckEngine.swift */; };
-		A10000000000000000000106 /* LANScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* LANScanner.swift */; };
+		A10000000000000000000107 /* LANScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* LANScanner.swift */; };
 		A10000000000000000000106 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -145,7 +145,7 @@
 				A10000000000000000000103 /* ContentView.swift in Sources */,
 				A10000000000000000000104 /* Ping.swift in Sources */,
 				A10000000000000000000105 /* NetCheckEngine.swift in Sources */,
-				A10000000000000000000106 /* LANScanner.swift in Sources */,
+				A10000000000000000000107 /* LANScanner.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
