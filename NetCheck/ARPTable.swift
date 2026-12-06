@@ -1,11 +1,21 @@
 import Foundation
 import Darwin
 
-/// 读系统 ARP 表拿 IP → MAC。iOS 不给公开接口，只能走 sysctl 路由表这条老路，
-/// 探测过的设备才会在表里留下记录，所以必须在扫完之后读。
+/// 读系统 ARP 表拿 IP → MAC。iOS 没有公开接口，只能走 sysctl 的 PF_ROUTE 路由表这条老路
+/// （Darwin 没把这些常量暴露给 Swift，数值在这里自己定义）。探测过的设备才会留下记录，
+/// 必须在扫完之后读。
 enum ARPTable {
+    // sys/sysctl.h、sys/socket.h、net/route.h
+    private static let ctlNet: Int32 = 4
+    private static let pfRoute: Int32 = 17
+    private static let netRTFlags: Int32 = 2
+    private static let rtfLLInfo: Int32 = 0x400
+    private static let afLink: UInt8 = 18
+    /// sizeof(struct rt_msghdr)：36 字节头 + 56 字节 rt_metrics
+    private static let headerSize = 92
+
     static func snapshot() -> [String: String] {
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
+        var mib: [Int32] = [ctlNet, pfRoute, 0, AF_INET, netRTFlags, rtfLLInfo]
         var needed = 0
         guard sysctl(&mib, 6, nil, &needed, nil, 0) == 0, needed > 0 else { return [:] }
 
@@ -13,68 +23,61 @@ enum ARPTable {
         guard sysctl(&mib, 6, &buffer, &needed, nil, 0) == 0 else { return [:] }
 
         var result: [String: String] = [:]
-        buffer.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            let headerSize = MemoryLayout<rt_msghdr>.size
+        var offset = 0
+        let total = min(needed, buffer.count)
 
-            while offset + headerSize <= needed {
-                let header = base.advanced(by: offset)
-                    .assumingMemoryBound(to: rt_msghdr.self).pointee
-                let length = Int(header.rtm_msglen)
-                guard length > headerSize else { break }
+        while offset + headerSize <= total {
+            let length = Int(buffer[offset]) | Int(buffer[offset + 1]) << 8
+            guard length > headerSize, offset + length <= total else { break }
 
-                var cursor = offset + headerSize
-                var mask: Int32 = 1
-                var index = 0
-                var ip: String?
-                var mac: String?
+            let addrs = Int32(buffer[offset + 12])
+                | Int32(buffer[offset + 13]) << 8
+                | Int32(buffer[offset + 14]) << 16
+                | Int32(buffer[offset + 15]) << 24
 
-                while index < 8 && cursor + 2 <= offset + length {
-                    defer {
-                        mask <<= 1
-                        index += 1
-                    }
-                    guard header.rtm_addrs & mask != 0 else { continue }
+            var cursor = offset + headerSize
+            var index = 0
+            var ip: String?
+            var mac: String?
 
-                    let saPtr = base.advanced(by: cursor).assumingMemoryBound(to: sockaddr.self)
-                    let saLen = Int(saPtr.pointee.sa_len)
-                    let family = saPtr.pointee.sa_family
-                    let step = max(saLen, 4)
-                    defer { cursor += (step + 3) & ~3 }
+            while index < 8 && cursor + 2 <= offset + length {
+                let mask = Int32(1) << Int32(index)
+                index += 1
+                guard addrs & mask != 0 else { continue }
 
-                    if family == sa_family_t(AF_INET), index == 0 {
-                        let addr = base.advanced(by: cursor)
-                            .assumingMemoryBound(to: sockaddr_in.self).pointee
-                        var value = addr.sin_addr
-                        var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-                        if inet_ntop(AF_INET, &value, &text, socklen_t(INET_ADDRSTRLEN)) != nil {
-                            ip = String(cString: text)
-                        }
-                    } else if index == 1 && family == sa_family_t(AF_LINK) {
-                        let bytes = base.advanced(by: cursor).assumingMemoryBound(to: UInt8.self)
-                        let nameLen = Int(bytes[5])
-                        let addrLen = Int(bytes[6])
-                        if addrLen == 6 {
-                            let octets = (0..<6).map { String(format: "%02x", bytes[8 + nameLen + $0]) }
-                            let text = octets.joined(separator: ":")
-                            if text != "00:00:00:00:00:00", text != "ff:ff:ff:ff:ff:ff" {
-                                mac = text
-                            }
+                let saLen = Int(buffer[cursor])
+                let family = buffer[cursor + 1]
+
+                if family == sa_family_t(AF_INET), mask == 1, cursor + 8 <= total {
+                    let octets = (cursor + 4..<cursor + 8).map { String(buffer[$0]) }
+                    ip = octets.joined(separator: ".")
+                } else if family == afLink, mask == 2, cursor + 8 <= total {
+                    let nameLen = Int(buffer[cursor + 5])
+                    let addrLen = Int(buffer[cursor + 6])
+                    if addrLen == 6, cursor + 8 + nameLen + 6 <= total {
+                        let start = cursor + 8 + nameLen
+                        let text = (start..<start + 6)
+                            .map { String(format: "%02x", buffer[$0]) }
+                            .joined(separator: ":")
+                        if text != "00:00:00:00:00:00", text != "ff:ff:ff:ff:ff:ff" {
+                            mac = text
                         }
                     }
                 }
 
-                if let ip, let mac, result[ip] == nil {
-                    result[ip] = mac
-                }
-                offset += length
+                let step = max(saLen, 4)
+                cursor += (step + 3) & ~3
             }
+
+            if let ip, let mac, result[ip] == nil {
+                result[ip] = mac
+            }
+            offset += length
         }
         return result
     }
 
-    /// 第二字节的 bit1 是「本地管理」标志，置位说明是随机化地址（iPhone 私有 Wi-Fi 地址之类）
+    /// 第二字节的 bit1 是「本地管理」标志，置位说明是随机化地址（iPhone 的私有 Wi-Fi 地址之类）
     static func isRandom(_ mac: String) -> Bool {
         let parts = mac.split(separator: ":")
         guard parts.count == 3, let first = UInt8(parts[1], radix: 16) else { return false }
@@ -82,8 +85,8 @@ enum ARPTable {
     }
 
     static func vendor(_ mac: String) -> String? {
-        let key = mac.replacingOccurrences(of: ":", with: "").uppercased().prefix(6)
-        return oui[String(key)]
+        let key = String(mac.replacingOccurrences(of: ":", with: "").uppercased().prefix(6))
+        return oui[key]
     }
 
     private static let oui: [String: String] = [
