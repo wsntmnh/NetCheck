@@ -34,8 +34,31 @@ struct LANDevice: Identifiable, Equatable {
     var kind: Kind
     var serviceType: String?
     var latency: Double?
+    var hostname: String?       // 反向 DNS
+    var netbiosName: String?    // NetBIOS 计算机名
+    var workgroup: String?      // NetBIOS 工作组
+    var upnpName: String?       // UPnP 友好名
+    var upnpVendor: String?     // UPnP 厂商
+    var upnpModel: String?      // UPnP 型号
+    var httpTitle: String?      // 网页标题
+    var httpServer: String?     // HTTP Server 头
+    var sshBanner: String?      // SSH 版本串
+    var isNew: Bool = false
 
-    var displayName: String { name ?? kind.rawValue }
+    var displayName: String {
+        for candidate in [name, upnpName, netbiosName, hostname] {
+            if let candidate, !candidate.isEmpty { return candidate }
+        }
+        return kind.rawValue
+    }
+
+    /// 列表里的第二行补充信息
+    var detailHint: String {
+        if let httpTitle, !httpTitle.isEmpty { return httpTitle }
+        if let upnpModel, !upnpModel.isEmpty { return upnpModel }
+        if let upnpVendor, !upnpVendor.isEmpty { return upnpVendor }
+        return ""
+    }
 
     var latencyText: String {
         guard let latency else { return "—" }
@@ -50,6 +73,14 @@ final class LANScanner: ObservableObject {
     @Published private(set) var progress: Double = 0
     @Published private(set) var stage = "点「扫描」发现同一个 Wi-Fi 下的设备"
     @Published private(set) var subnet = ""
+    @Published private(set) var lastScanAt: Date?
+    @Published private(set) var newCount: Int = 0
+    @Published private(set) var stageDetail = ""
+
+    private var upnpMap: [String: UPnPDiscovery.Info] = [:]
+    private var knownBefore: Set<String> = []
+    private static let knownKey = "netcheck.lan.known"
+    private static let lastScanKey = "netcheck.lan.lastscan"
 
     private var lookup: BonjourLookup?
     private var cancelled = false
@@ -62,9 +93,11 @@ final class LANScanner: ObservableObject {
     }()
 
     /// 第一轮只摸这几个最可能应答的端口，先把「有设备」找出来
-    private static let quickPorts: [Int] = [80, 443, 445, 62078, 9100, 22]
+    private static let quickPorts: [Int] = [80, 443, 445, 62078, 9100, 22, 554]
     /// 第二轮再补充，用来判断设备类型
-    private static let extraPorts: [Int] = [554, 5000, 7000, 8008, 8009, 8080, 631, 139, 515]
+    private static let extraPorts: [Int] = [21, 23, 53, 139, 515, 631, 1883, 3306, 3389,
+                                            5000, 5432, 5900, 7000, 7547, 8008, 8009,
+                                            8080, 8123, 9000, 32400]
 
     func cancel() {
         guard isScanning else { return }
@@ -88,9 +121,18 @@ final class LANScanner: ObservableObject {
         cancelled = false
         isScanning = true
         devices = []
+        upnpMap = [:]
+        newCount = 0
+        stageDetail = ""
         progress = 0
         subnet = "\(ip) · \(mask)"
-        stage = "正在听局域网广播…"
+        stage = "正在听 Bonjour 与 UPnP 广播…"
+        knownBefore = Set(UserDefaults.standard.stringArray(forKey: Self.knownKey) ?? [])
+
+        let upnp = UPnPDiscovery()
+        upnp.start(seconds: 2.3) { [weak self] info in
+            self?.upnpMap = info
+        }
 
         let lookup = BonjourLookup()
         self.lookup = lookup
@@ -155,33 +197,173 @@ final class LANScanner: ObservableObject {
         var list: [LANDevice] = []
         for (host, info) in raw {
             let service = serviceMap[host]
+            let upnp = upnpMap[host]
             list.append(LANDevice(ip: host,
                                   name: service?.name,
                                   ports: info.ports,
                                   kind: Self.kind(ports: info.ports, service: service?.type),
                                   serviceType: service?.type,
-                                  latency: info.latency))
+                                  latency: info.latency,
+                                  hostname: nil,
+                                  netbiosName: nil,
+                                  workgroup: nil,
+                                  upnpName: upnp?.friendlyName.isEmpty == false ? upnp?.friendlyName : nil,
+                                  upnpVendor: upnp?.manufacturer.isEmpty == false ? upnp?.manufacturer : nil,
+                                  upnpModel: upnp?.model.isEmpty == false ? upnp?.model : nil,
+                                  httpTitle: nil,
+                                  httpServer: upnp?.server.isEmpty == false ? upnp?.server : nil,
+                                  sshBanner: nil))
         }
         if let gateway, !list.contains(where: { $0.ip == gateway }) {
+            let upnp = upnpMap[gateway]
             list.append(LANDevice(ip: gateway,
                                   name: serviceMap[gateway]?.name ?? "路由器",
                                   ports: [],
                                   kind: .router,
                                   serviceType: serviceMap[gateway]?.type,
-                                  latency: nil))
+                                  latency: nil,
+                                  hostname: nil,
+                                  netbiosName: nil,
+                                  workgroup: nil,
+                                  upnpName: upnp?.friendlyName.isEmpty == false ? upnp?.friendlyName : nil,
+                                  upnpVendor: upnp?.manufacturer.isEmpty == false ? upnp?.manufacturer : nil,
+                                  upnpModel: upnp?.model.isEmpty == false ? upnp?.model : nil,
+                                  httpTitle: nil,
+                                  httpServer: upnp?.server.isEmpty == false ? upnp?.server : nil,
+                                  sshBanner: nil))
         }
         list.sort { (NetworkInfo.ipv4ToUInt($0.ip) ?? 0) < (NetworkInfo.ipv4ToUInt($1.ip) ?? 0) }
 
-        devices = list
+        stage = "补全设备信息…"
+        enrich(list)
+    }
+
+    /// 对活着的设备补主机名、NetBIOS、网页标题、SSH 版本
+    private func enrich(_ list: [LANDevice]) {
+        guard !list.isEmpty else {
+            commit([], gateway: nil)
+            return
+        }
+        var snapshot = list
+        // 别让补全拖太久，最多处理 24 台
+        let targets = Array(list.indices.filter { !list[$0].ports.isEmpty }.prefix(24))
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let queue = OperationQueue()
+            queue.maxConcurrentOperationCount = 10
+            queue.qualityOfService = .userInitiated
+            let lock = NSLock()
+            let group = DispatchGroup()
+
+            for index in targets {
+                let device = list[index]
+                group.enter()
+                queue.addOperation {
+                    let hostname = Self.reverseName(device.ip)
+                    let netbios = NetBIOSLookup.query(host: device.ip)
+                    var page: HTTPProbe.PageInfo?
+                    if device.ports.contains(80) {
+                        page = HTTPProbe.page(host: device.ip, port: 80)
+                    } else if device.ports.contains(8080) {
+                        page = HTTPProbe.page(host: device.ip, port: 8080)
+                    }
+                    var banner: String?
+                    if device.ports.contains(22) {
+                        banner = HTTPProbe.banner(host: device.ip, port: 22)
+                    }
+
+                    lock.lock()
+                    snapshot[index].hostname = hostname
+                    snapshot[index].netbiosName = netbios?.machine
+                    snapshot[index].workgroup = netbios?.group
+                    snapshot[index].httpTitle = page?.title
+                    snapshot[index].httpServer = page?.server ?? snapshot[index].httpServer
+                    snapshot[index].sshBanner = banner
+                    lock.unlock()
+                    group.leave()
+                }
+            }
+
+            // 反解可能慢，最多等 6 秒，剩下的先显示出去
+            _ = group.wait(timeout: .now() + 6)
+
+            lock.lock()
+            let result = snapshot
+            lock.unlock()
+
+            DispatchQueue.main.async {
+                self.commit(result, gateway: nil)
+            }
+        }
+    }
+
+    private func commit(_ list: [LANDevice], gateway: String?) {
+        guard !cancelled else { return }
+        var final = list
+        var fresh = 0
+        for index in final.indices {
+            let isNew = !knownBefore.isEmpty && !knownBefore.contains(final[index].ip)
+            final[index].isNew = isNew
+            if isNew { fresh += 1 }
+        }
+        devices = final
+        newCount = fresh
         isScanning = false
         progress = 1
-        if list.isEmpty {
+        lastScanAt = Date()
+        UserDefaults.standard.set(final.map(\.ip), forKey: Self.knownKey)
+        UserDefaults.standard.set(lastScanAt?.timeIntervalSince1970 ?? 0, forKey: Self.lastScanKey)
+
+        let count = final.count
+        stageDetail = final.filter { $0.kind != .router }.count.description + " 台非网关"
+        if count == 0 {
             stage = "没扫到设备，可能开了访客网络隔离"
-        } else if list.count == 1 && list[0].kind == .router {
+        } else if count == 1 && final[0].kind == .router {
             stage = "只看到网关，可能开了访客网络隔离"
+        } else if fresh > 0 {
+            stage = "发现 \(count) 台设备，\(fresh) 台是新出现的"
         } else {
-            stage = "发现 \(list.count) 台设备"
+            stage = "发现 \(count) 台设备"
         }
+    }
+
+    // MARK: - 反向 DNS
+
+    static func reverseName(_ ip: String) -> String? {
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else { return nil }
+
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let result = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                getnameinfo(sa, socklen_t(MemoryLayout<sockaddr_in>.size),
+                            &host, socklen_t(host.count),
+                            nil, 0, NI_NAMEREQD)
+            }
+        }
+        guard result == 0 else { return nil }
+        let name = String(cString: host)
+        guard !name.isEmpty, name != ip else { return nil }
+        return String(name.prefix(60))
+    }
+
+    /// 导出成纯文本，发给别人或存起来
+    func exportText() -> String {
+        var lines = ["网络体检 · 本网设备扫描", "子网 \(subnet)", "时间 \(Date().formatted(date: .numeric, time: .standard))", ""]
+        for device in devices {
+            var parts = ["- \(device.ip)", device.displayName, device.kind.rawValue]
+            if !device.ports.isEmpty { parts.append("端口 " + device.ports.map(String.init).joined(separator: ",")) }
+            if device.isNew { parts.append("新设备") }
+            lines.append(parts.joined(separator: " | "))
+            if let title = device.httpTitle, !title.isEmpty { lines.append("    网页标题：\(title)") }
+            if let model = device.upnpModel, !model.isEmpty { lines.append("    型号：\(model)") }
+            if let vendor = device.upnpVendor, !vendor.isEmpty { lines.append("    厂商：\(vendor)") }
+            if let group = device.workgroup, !group.isEmpty { lines.append("    工作组：\(group)") }
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - 地址枚举
@@ -225,14 +407,23 @@ final class LANScanner: ObservableObject {
     }
 
     private static func canConnect(host: String, port: Int, timeout: TimeInterval) -> Bool {
+        guard let fd = connectSocket(host: host, port: port, timeout: timeout) else { return false }
+        close(fd)
+        return true
+    }
+
+    /// 建一条能用的连接，调用方负责 close
+    static func connectSocket(host: String, port: Int, timeout: TimeInterval) -> Int32? {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
+        guard fd >= 0 else { return nil }
 
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = in_port_t(UInt16(port)).bigEndian
-        guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else { return false }
+        guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else {
+            close(fd)
+            return nil
+        }
 
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
@@ -243,17 +434,26 @@ final class LANScanner: ObservableObject {
             }
         }
 
-        if result == 0 { return true }
-        guard errno == EINPROGRESS else { return false }
+        if result == 0 { return fd }
+        guard errno == EINPROGRESS else {
+            close(fd)
+            return nil
+        }
 
         var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-        let ready = poll(&descriptor, 1, Int32(timeout * 1000))
-        guard ready > 0 else { return false }
+        guard poll(&descriptor, 1, Int32(timeout * 1000)) > 0 else {
+            close(fd)
+            return nil
+        }
 
         var soError: Int32 = 0
         var length = socklen_t(MemoryLayout<Int32>.size)
         getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &length)
-        return soError == 0
+        guard soError == 0 else {
+            close(fd)
+            return nil
+        }
+        return fd
     }
 
     // MARK: - 设备类型推断
@@ -268,6 +468,10 @@ final class LANScanner: ObservableObject {
         if type.contains("hap") { return .camera }
 
         if ports.contains(62078) { return .phone }
+        if ports.contains(32400) { return .tv }
+        if ports.contains(8123) || ports.contains(1883) { return .camera }
+        if ports.contains(3389) || ports.contains(5900) { return .computer }
+        if ports.contains(21) || ports.contains(23) { return .computer }
         if ports.contains(9100) || ports.contains(631) || ports.contains(515) { return .printer }
         if ports.contains(5000) || ports.contains(7000) || ports.contains(8008) || ports.contains(8009) { return .tv }
         if ports.contains(445) || ports.contains(139) { return .computer }
@@ -292,6 +496,20 @@ final class LANScanner: ObservableObject {
         case 8008, 8009: return "Chromecast"
         case 8080: return "备用网页端口"
         case 9100: return "原始打印"
+        case 21: return "FTP 文件服务"
+        case 23: return "Telnet 远程登录"
+        case 53: return "DNS 服务"
+        case 88: return "Kerberos 认证"
+        case 1883: return "MQTT 物联网"
+        case 3306: return "MySQL 数据库"
+        case 3389: return "Windows 远程桌面"
+        case 5432: return "PostgreSQL 数据库"
+        case 5900: return "VNC 远程桌面"
+        case 7547: return "TR-069 运营商管理"
+        case 8081: return "备用网页端口"
+        case 8123: return "Home Assistant"
+        case 9000: return "NAS / 应用端口"
+        case 32400: return "Plex 媒体服务器"
         case 62078: return "iPhone 同步服务"
         default: return "未知服务"
         }

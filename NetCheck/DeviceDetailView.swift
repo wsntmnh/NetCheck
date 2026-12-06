@@ -29,6 +29,9 @@ struct DeviceDetailView: View {
                 VStack(spacing: 16) {
                     header
                     infoCard
+                    if hasDeepInfo {
+                        deepCard
+                    }
                     if device.kind == .camera || device.ports.contains(554) {
                         cameraCard
                     }
@@ -96,6 +99,57 @@ struct DeviceDetailView: View {
                 }
                 Divider()
                 row("开放端口", device.ports.isEmpty ? "无（仅网关）" : device.ports.map(String.init).joined(separator: " / "))
+            }
+        }
+    }
+
+    // MARK: - 深入信息
+
+    private var hasDeepInfo: Bool {
+        device.hostname != nil || device.netbiosName != nil || device.upnpName != nil
+            || device.upnpModel != nil || device.httpTitle != nil || device.sshBanner != nil
+    }
+
+    private var deepCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("设备身份")
+                    .font(.headline)
+                if let hostname = device.hostname {
+                    row("主机名", hostname)
+                    Divider()
+                }
+                if let machine = device.netbiosName {
+                    row("计算机名", machine)
+                    Divider()
+                }
+                if let group = device.workgroup {
+                    row("工作组", group)
+                    Divider()
+                }
+                if let name = device.upnpName {
+                    row("UPnP 名称", name)
+                    Divider()
+                }
+                if let vendor = device.upnpVendor {
+                    row("厂商", vendor)
+                    Divider()
+                }
+                if let model = device.upnpModel {
+                    row("型号", model)
+                    Divider()
+                }
+                if let title = device.httpTitle {
+                    row("网页标题", title)
+                    Divider()
+                }
+                if let server = device.httpServer {
+                    row("Web 服务端", server)
+                    Divider()
+                }
+                if let banner = device.sshBanner {
+                    row("SSH 版本", banner)
+                }
             }
         }
     }
@@ -192,6 +246,19 @@ struct DeviceDetailView: View {
     private var actionsCard: some View {
         card {
             VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    quickLink("网页", url: webURL)
+                    if device.ports.contains(5900) {
+                        quickLink("VNC", url: URL(string: "vnc://\(device.ip)"))
+                    }
+                    if device.ports.contains(22) {
+                        quickLink("SSH", url: URL(string: "ssh://\(device.ip)"))
+                    }
+                    if device.ports.contains(32400) {
+                        quickLink("Plex", url: URL(string: "http://\(device.ip):32400/web"))
+                    }
+                }
+
                 Button {
                     showBrowser = true
                 } label: {
@@ -207,6 +274,24 @@ struct DeviceDetailView: View {
                     .padding(.horizontal, 14)
                     .frame(maxWidth: .infinity)
                     .background(Color.accentColor.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    UIPasteboard.general.string = fullText
+                    copied = true
+                } label: {
+                    HStack {
+                        Image(systemName: "doc.on.doc.fill")
+                        Text("复制全部信息")
+                        Spacer()
+                    }
+                    .font(.subheadline)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.black.opacity(0.05))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -232,6 +317,21 @@ struct DeviceDetailView: View {
         }
     }
 
+    private func quickLink(_ title: String, url: URL?) -> some View {
+        Group {
+            if let url {
+                Link(destination: url) {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+        }
+    }
+
     // MARK: - 快照
 
     private func loadSnapshot() {
@@ -247,6 +347,19 @@ struct DeviceDetailView: View {
                 }
             }
         }
+    }
+
+    private var fullText: String {
+        var lines = ["IP：\(device.ip)", "类型：\(device.kind.rawValue)", "名称：\(device.displayName)"]
+        if !device.ports.isEmpty { lines.append("端口：\(device.ports.map(String.init).joined(separator: ", "))") }
+        if let value = device.hostname { lines.append("主机名：\(value)") }
+        if let value = device.netbiosName { lines.append("计算机名：\(value)") }
+        if let value = device.workgroup { lines.append("工作组：\(value)") }
+        if let value = device.upnpVendor { lines.append("厂商：\(value)") }
+        if let value = device.upnpModel { lines.append("型号：\(value)") }
+        if let value = device.httpTitle { lines.append("网页标题：\(value)") }
+        if let value = device.sshBanner { lines.append("SSH：\(value)") }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - 组件

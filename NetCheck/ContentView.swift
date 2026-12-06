@@ -4,6 +4,7 @@ struct WiFiCheckView: View {
     @StateObject private var engine = NetCheckEngine()
     @StateObject private var scanner = LANScanner()
     @State private var selectedDevice: LANDevice?
+    @State private var onlyNew = false
 
     var body: some View {
         ScrollView {
@@ -287,7 +288,7 @@ struct WiFiCheckView: View {
                         Text(scanner.subnet.isEmpty ? scanner.stage : "\(scanner.stage) · \(scanner.subnet)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                     Spacer()
                     Button {
@@ -313,42 +314,73 @@ struct WiFiCheckView: View {
                 }
 
                 if scanner.devices.isEmpty && !scanner.isScanning {
-                    Text("点右上「扫描」，会探测同一 Wi-Fi 下 254 个地址的常见端口，并把路由器、手机、电脑、打印机、电视挑出来。")
+                    Text("点右上「扫描」，会并发探测同一 Wi-Fi 下 254 个地址的常见端口，再用 Bonjour、UPnP、NetBIOS 三路广播补出设备名、型号、网页标题。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                ForEach(scanner.devices) { device in
+                if !scanner.devices.isEmpty {
+                    HStack(spacing: 8) {
+                        chip("\(scanner.devices.count) 台", tint: .accentColor)
+                        if scanner.newCount > 0 {
+                            chip("新增 \(scanner.newCount)", tint: .orange)
+                        }
+                        chip("\(scanner.devices.filter { $0.ports.isEmpty }.count) 台只听广播", tint: .gray)
+                        Spacer()
+                        Toggle("只看新", isOn: $onlyNew)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .disabled(scanner.newCount == 0)
+                        Text("只看新")
+                            .font(.caption2)
+                            .foregroundStyle(onlyNew ? Color.orange : Color.secondary)
+                    }
+                }
+
+                ForEach(visibleDevices) { device in
                     VStack(spacing: 6) {
                         Button {
                             selectedDevice = device
                         } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: device.kind.symbol)
-                                .font(.system(size: 14))
-                                .frame(width: 22)
-                                .foregroundStyle(.tint)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(device.displayName)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                Text(device.ip + portText(device.ports))
-                                    .font(.caption2.monospaced())
+                            HStack(spacing: 10) {
+                                Image(systemName: device.kind.symbol)
+                                    .font(.system(size: 14))
+                                    .frame(width: 22)
+                                    .foregroundStyle(.tint)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(device.displayName)
+                                            .font(.subheadline.weight(.medium))
+                                            .lineLimit(1)
+                                        if device.isNew {
+                                            Text("新")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .padding(.horizontal, 4)
+                                                .padding(.vertical, 1)
+                                                .background(Color.orange.opacity(0.18))
+                                                .foregroundStyle(.orange)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    Text(device.ip + subtitle(device))
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Text(device.kind.rawValue)
+                                    .font(.caption2)
                                     .foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
                             }
-                            Spacer()
-                            Text(device.kind.rawValue)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .contentShape(Rectangle())
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if device.id != scanner.devices.last?.id {
+                        if device.id != visibleDevices.last?.id {
                             Divider()
                         }
                     }
@@ -356,17 +388,44 @@ struct WiFiCheckView: View {
                 }
 
                 if !scanner.devices.isEmpty {
-                    Text("点任意一台看详情；只测常见端口，扫不到不代表没有设备，开了访客隔离或防火墙的会漏。")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        ShareLink(item: scanner.exportText()) {
+                            Label("导出清单", systemImage: "square.and.arrow.up")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        Text("点任意一台看详情；开了访客隔离或防火墙的设备会漏。")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
     }
 
-    private func portText(_ ports: [Int]) -> String {
-        ports.isEmpty ? "" : " · " + ports.map(String.init).joined(separator: " · ")
+    private var visibleDevices: [LANDevice] {
+        onlyNew ? scanner.devices.filter { $0.isNew } : scanner.devices
+    }
+
+    private func subtitle(_ device: LANDevice) -> String {
+        var parts: [String] = []
+        if !device.ports.isEmpty {
+            parts.append(device.ports.prefix(6).map(String.init).joined(separator: "/"))
+        }
+        if !device.detailHint.isEmpty {
+            parts.append(device.detailHint)
+        }
+        return parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
+    }
+
+    private func chip(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.12))
+            .foregroundStyle(tint)
+            .clipShape(Capsule())
     }
 
     // MARK: - 组件
