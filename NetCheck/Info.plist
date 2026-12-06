@@ -24,6 +24,18 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>需要访问本地网络，才能测试你的路由器和 Wi-Fi 链路质量。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_http._tcp</string>
+		<string>_airplay._tcp</string>
+		<string>_raop._tcp</string>
+		<string>_googlecast._tcp</string>
+		<string>_ipp._tcp</string>
+		<string>_smb._tcp</string>
+		<string>_ssh._tcp</string>
+		<string>_hap._tcp</string>
+		<string>_printer._tcp</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

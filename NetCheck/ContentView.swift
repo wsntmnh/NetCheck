@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var engine = NetCheckEngine()
+    @StateObject private var scanner = LANScanner()
 
     var body: some View {
         NavigationStack {
@@ -13,6 +14,7 @@ struct ContentView: View {
                     if let report = engine.report {
                         summaryCard(report)
                         networkCard(report)
+                        devicesCard
                         latencyCard(report)
                         findingsCard(report)
                         suggestionsCard(report)
@@ -267,6 +269,89 @@ struct ContentView: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 8)
             .padding(.bottom, 10)
+    }
+
+
+    // MARK: - 本网设备
+
+    private var devicesCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("本网设备")
+                            .font(.headline)
+                        Text(scanner.subnet.isEmpty ? scanner.stage : "\(scanner.stage) · \(scanner.subnet)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        scanner.scan()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                            Text(scanner.isScanning ? "扫描中" : "扫描")
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(scanner.isScanning)
+                }
+
+                if scanner.isScanning {
+                    ProgressView(value: scanner.progress)
+                        .tint(.accentColor)
+                }
+
+                if scanner.devices.isEmpty && !scanner.isScanning {
+                    Text("点右上「扫描」，会探测同一 Wi-Fi 下 254 个地址的常见端口，并把路由器、手机、电脑、打印机、电视挑出来。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                ForEach(scanner.devices) { device in
+                    VStack(spacing: 6) {
+                        HStack(spacing: 10) {
+                            Image(systemName: device.kind.symbol)
+                                .font(.system(size: 14))
+                                .frame(width: 22)
+                                .foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(device.displayName)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Text(device.ip + portText(device.ports))
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(device.kind.rawValue)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        if device.id != scanner.devices.last?.id {
+                            Divider()
+                        }
+                    }
+                    .padding(.vertical, 3)
+                }
+
+                if !scanner.devices.isEmpty {
+                    Text("只测常见端口，扫不到不代表没有设备；开了访客网络隔离或防火墙的会漏。")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func portText(_ ports: [Int]) -> String {
+        ports.isEmpty ? "" : " · " + ports.map(String.init).joined(separator: " · ")
     }
 
     // MARK: - 组件
