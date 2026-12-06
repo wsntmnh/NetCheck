@@ -90,10 +90,6 @@ struct DeviceDetailView: View {
                 Divider()
                 row("地址", device.ip)
                 Divider()
-                row("MAC 地址", device.mac ?? "未读取到（系统未缓存）")
-                Divider()
-                row("厂商", device.vendor ?? "未知（MAC 不在本地库里）")
-                Divider()
                 row("类型推断", device.kind.rawValue)
                 Divider()
                 row("首次响应", device.latencyText)
@@ -363,8 +359,6 @@ struct DeviceDetailView: View {
     private var fullText: String {
         var lines = ["IP：\(device.ip)", "类型：\(device.kind.rawValue)", "名称：\(device.displayName)"]
         if !device.ports.isEmpty { lines.append("端口：\(device.ports.map(String.init).joined(separator: ", "))") }
-        if let value = device.mac { lines.append("MAC：\(value)") }
-        if let value = device.vendor { lines.append("厂商：\(value)") }
         if let value = device.hostname { lines.append("主机名：\(value)") }
         if let value = device.netbiosName { lines.append("计算机名：\(value)") }
         if let value = device.workgroup { lines.append("工作组：\(value)") }

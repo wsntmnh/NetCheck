@@ -4,63 +4,90 @@ import Darwin
 /// 读本机内核里的 ARP 缓存（IPv4），拿到同一局域网设备的 MAC
 /// 原理：sysctl(CTL_NET, PF_ROUTE, ..., NET_RT_FLAGS, RTF_LLINFO)
 enum ARPTable {
-    static func entries() -> [String: String] {
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
-        var size = 0
-        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return [:] }
+    /// 内核路由表里的 RTF_LLINFO 项就是 ARP 缓存，不依赖 iOS SDK 的 net/route.h
+    private static let rtflLinfo: Int32 = 0x400
 
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, u_int(mib.count), &buffer, &size, nil, 0) == 0, size > 0 else { return [:] }
+    static func entries() -> [String: String] {
+        guard let data = dump() else { return [:] }
 
         var result: [String: String] = [:]
-        let headerSize = MemoryLayout<rt_msghdr>.size
         var offset = 0
 
-        while offset + headerSize <= size {
-            let messageLength = Int(buffer[offset]) | (Int(buffer[offset + 1]) << 8)
-            guard messageLength > headerSize, offset + messageLength <= size else { break }
+        while offset + 32 <= data.count {
+            let messageLength = Int(data[offset]) | (Int(data[offset + 1]) << 8)
+            guard messageLength >= 40, offset + messageLength <= data.count else { break }
 
-            // rtm_addrs 在 rt_msghdr 里是第 12 字节起的 Int32（msglen 2 + version 1 + type 1 + index 2 + flags 4）
-            let addrs = Int32(buffer[offset + 12]) | (Int32(buffer[offset + 13]) << 8)
-                | (Int32(buffer[offset + 14]) << 16) | (Int32(buffer[offset + 15]) << 24)
+            // rtm_addrs 在 rt_msghdr 偏移 12
+            let addrs = Int32(data[offset + 12]) | (Int32(data[offset + 13]) << 8)
+                | (Int32(data[offset + 14]) << 16) | (Int32(data[offset + 15]) << 24)
 
-            var cursor = offset + headerSize
-            let end = offset + messageLength
-            var ip: String?
-            var mac: String?
-
-            for bit in 0..<8 where (addrs & Int32(1 << bit)) != 0 {
-                guard cursor + 2 <= end else { break }
-                let length = Int(buffer[cursor])
-                guard length > 0 else { break }
-
-                if bit == 0, length >= 8 {
-                    // sockaddr_in：sin_addr 在偏移 4
-                    let ipBytes = Array(buffer[(cursor + 4)..<(cursor + 8)])
-                    ip = ipBytes.map(String.init).joined(separator: ".")
-                } else if bit == 1, length >= 8 {
-                    // sockaddr_dl：sdl_nlen 在 5，sdl_alen 在 6，地址从 8 开始
-                    let nameLength = Int(buffer[cursor + 5])
-                    let alen = Int(buffer[cursor + 6])
-                    if alen == 6 {
-                        let start = cursor + 8 + nameLength
-                        if start + 6 <= end {
-                            let bytes = Array(buffer[start..<(start + 6)])
-                            mac = bytes.map { String(format: "%02X", $0) }.joined(separator: ":")
-                        }
-                    }
-                }
-
-                cursor += (length + 3) & ~3
-            }
-
-            if let ip, let mac, !mac.isEmpty, mac != "00:00:00:00:00:00", !ip.hasPrefix("0."),
-               !ip.hasPrefix("127.") {
-                result[ip] = mac
+            if let parsed = parseMessage(data, offset: offset, length: messageLength, addrs: addrs),
+               !parsed.mac.isEmpty, parsed.mac != "00:00:00:00:00:00",
+               !parsed.ip.hasPrefix("0."), !parsed.ip.hasPrefix("127.") {
+                result[parsed.ip] = parsed.mac
             }
             offset += messageLength
         }
         return result
+    }
+
+    /// 地址区紧跟头部，头部长度随平台变化，这里试几个候选值，用 sa_len/sa_family 自校验
+    private static func addressBase(_ data: [UInt8], offset: Int, length: Int) -> Int? {
+        for candidate in [88, 92, 96, 84, 100, 80] {
+            let index = offset + candidate
+            guard index + 8 <= offset + length else { continue }
+            if data[index] == 16, data[index + 1] == 2 { return index }   // sockaddr_in
+            if data[index] == 20, data[index + 1] == 18 { return index }  // sockaddr_dl
+        }
+        return nil
+    }
+
+    private static func parseMessage(_ data: [UInt8], offset: Int, length: Int, addrs: Int32)
+        -> (ip: String, mac: String)? {
+        guard let base = addressBase(data, offset: offset, length: length) else { return nil }
+        let end = offset + length
+        var cursor = base
+        var ip: String?
+        var mac: String?
+
+        for bit in 0..<8 where (addrs & Int32(1 << bit)) != 0 {
+            guard cursor + 2 <= end else { break }
+            let size = Int(data[cursor])
+            guard size > 0 else { break }
+
+            if bit == 0, size >= 8 {
+                ip = "\(data[cursor + 4]).\(data[cursor + 5]).\(data[cursor + 6]).\(data[cursor + 7])"
+            } else if bit == 1, size >= 8 {
+                let nameLength = Int(data[cursor + 5])
+                let addressLength = Int(data[cursor + 6])
+                if addressLength == 6, cursor + 8 + nameLength + 6 <= end {
+                    let start = cursor + 8 + nameLength
+                    mac = (0..<6).map { String(format: "%02X", data[start + $0]) }.joined(separator: ":")
+                }
+            }
+            cursor += (size + 3) & ~3
+        }
+
+        guard let ip, let mac else { return nil }
+        return (ip, mac)
+    }
+
+    private static func dump() -> [UInt8]? {
+        // NET_RT_FLAGS = 5，iOS SDK 不导出这个宏，直接写值
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, 5, rtflLinfo]
+        var size = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size + 1024)
+        var actual = size + 1024
+        guard sysctl(&mib, u_int(mib.count), &buffer, &actual, nil, 0) == 0, actual > 0 else { return nil }
+        return Array(buffer[0..<min(actual, buffer.count)])
+    }
+
+    /// 手机开「私有 Wi-Fi 地址」时 MAC 的第二位是 2/6/A/E
+    static func isRandom(_ mac: String) -> Bool {
+        let parts = mac.split(separator: ":")
+        guard parts.count == 6, let first = UInt8(parts[0], radix: 16) else { return false }
+        return first & 0x02 != 0
     }
 }
 

@@ -237,12 +237,12 @@ final class LANScanner: ObservableObject {
         list.sort { (NetworkInfo.ipv4ToUInt($0.ip) ?? 0) < (NetworkInfo.ipv4ToUInt($1.ip) ?? 0) }
 
         // 探测过的设备一定会留下 ARP 记录，扫完再读
-        let arp = ARPTable.snapshot()
+        let arp = ARPTable.entries()
         var hits = 0
         for index in list.indices {
             guard let mac = arp[list[index].ip] else { continue }
             list[index].mac = mac
-            list[index].macVendor = ARPTable.vendor(mac)
+            list[index].macVendor = MACVendor.vendor(for: mac)
             hits += 1
         }
 
@@ -318,7 +318,7 @@ final class LANScanner: ObservableObject {
             guard let mac = arp[final[index].ip] else { continue }
             final[index].mac = mac
             let vendor = MACVendor.vendor(for: mac)
-            final[index].vendor = vendor
+            final[index].macVendor = vendor
             if final[index].kind == .unknown || final[index].kind == .camera,
                let guess = MACVendor.kind(for: mac), guess != final[index].kind {
                 final[index].kind = guess
@@ -383,7 +383,7 @@ final class LANScanner: ObservableObject {
             var parts = ["- \(device.ip)", device.displayName, device.kind.rawValue]
             if !device.ports.isEmpty { parts.append("端口 " + device.ports.map(String.init).joined(separator: ",")) }
             if let mac = device.mac { parts.append("MAC " + mac) }
-            if let vendor = device.vendor { parts.append(vendor) }
+            if let vendor = device.macVendor { parts.append(vendor) }
             if device.isNew { parts.append("新设备") }
             if let mac = device.mac { parts.append("MAC " + mac) }
             lines.append(parts.joined(separator: " | "))

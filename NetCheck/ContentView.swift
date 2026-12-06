@@ -418,7 +418,7 @@ struct WiFiCheckView: View {
         }
         if !device.detailHint.isEmpty {
             parts.append(device.detailHint)
-        } else if let vendor = device.vendor, vendor != device.name {
+        } else if let vendor = device.macVendor, vendor != device.name {
             parts.append(vendor)
         }
         if let mac = device.mac {
