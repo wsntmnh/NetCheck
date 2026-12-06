@@ -1,0 +1,59 @@
+name: Build IPA (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls /Applications | grep -i Xcode || true
+          NEWEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST"; fi
+          xcodebuild -version
+
+      - name: Show scheme
+        run: xcodebuild -list -project NetCheck.xcodeproj
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -project NetCheck.xcodeproj \
+            -scheme NetCheck \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package Payload
+        run: |
+          set -euo pipefail
+          mkdir -p build/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/NetCheck.app build/Payload/
+          cd build
+          zip -qr NetCheck-unsigned.ipa Payload
+          ls -lh NetCheck-unsigned.ipa
+          python3 - <<'PY'
+          import plistlib
+          p = plistlib.load(open('Payload/NetCheck.app/Info.plist','rb'))
+          for k in ('CFBundleIdentifier','CFBundleShortVersionString','CFBundleVersion','CFBundleDisplayName'):
+              print(k, '=', p.get(k))
+          PY
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetCheck-unsigned-ipa
+          path: build/NetCheck-unsigned.ipa
+          retention-days: 30
