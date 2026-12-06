@@ -5,13 +5,15 @@ import CoreTelephony
 /// 一张 SIM 卡的公开信息
 struct CarrierSlot: Identifiable, Equatable {
     var id: String
-    var name: String
+    var name: String          // 系统读到的运营商名
     var tech: String
     var mccmnc: String
-    var country: String
+    var country: String       // ISO 国家码
+    var operatorName: String  // 按 MCC-MNC 解析出的中文运营商
+    var countryName: String   // 国家/地区中文名
 
     var summary: String {
-        [name, tech].filter { !$0.isEmpty }.joined(separator: " · ")
+        [operatorName, tech].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -82,6 +84,9 @@ final class CellularMonitor: ObservableObject {
     // 历史
     @Published private(set) var history: [CellularRecord] = []
 
+    /// 本机号码（系统不提供，只能用户自己登记，存在本机）
+    @Published var myNumber: String = UserDefaults.standard.string(forKey: "netcheck.my.number") ?? ""
+
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "netcheck.cellular")
     private let liveQueue = DispatchQueue(label: "netcheck.cellular.live")
@@ -149,14 +154,77 @@ final class CellularMonitor: ObservableObject {
                                          name: name.isEmpty ? "未知运营商" : name,
                                          tech: tech,
                                          mccmnc: mcc.isEmpty ? "—" : "\(mcc)-\(mnc)",
-                                         country: country.isEmpty ? "—" : country))
+                                         country: country.isEmpty ? "—" : country,
+                                         operatorName: Self.operatorName(mcc: mcc, mnc: mnc, fallback: name),
+                                         countryName: Self.countryName(mcc: mcc, iso: country)))
             }
         }
 
         if slots.isEmpty {
-            slots.append(CarrierSlot(id: "none", name: "未读取到 SIM", tech: "无卡或飞行模式", mccmnc: "—", country: "—"))
+            slots.append(CarrierSlot(id: "none", name: "未读取到 SIM", tech: "无卡或飞行模式",
+                                     mccmnc: "—", country: "—",
+                                     operatorName: "未读取到 SIM", countryName: "—"))
         }
         snapshot.carriers = slots
+    }
+
+    func saveMyNumber(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        myNumber = trimmed
+        UserDefaults.standard.set(trimmed, forKey: "netcheck.my.number")
+    }
+
+    // MARK: - 运营商映射
+
+    static func operatorName(mcc: String, mnc: String, fallback: String) -> String {
+        let code = mcc + mnc
+        let table: [String: String] = [
+            "46000": "中国移动", "46002": "中国移动", "46004": "中国移动",
+            "46007": "中国移动", "46008": "中国移动", "46020": "中国移动",
+            "46001": "中国联通", "46006": "中国联通", "46009": "中国联通", "46010": "中国联通",
+            "46003": "中国电信", "46005": "中国电信", "46011": "中国电信",
+            "46012": "中国电信", "46013": "中国电信",
+            "46015": "中国广电",
+            "45400": "CSL", "45402": "CSL", "45410": "csl", "45416": "PCCW", "45419": "PCCW",
+            "45500": "CTM", "45501": "CTM", "45503": "3 澳门",
+            "46692": "中华电信", "46697": "台湾大哥大", "46601": "远传电信",
+            "44010": "NTT docomo", "44020": "SoftBank", "44050": "au",
+            "45005": "SK Telecom", "45008": "KT", "45006": "LG U+",
+            "310260": "T-Mobile US", "310410": "AT&T", "311480": "Verizon",
+            "23415": "Vodafone UK", "23410": "O2 UK", "23420": "3 UK", "23430": "EE",
+            "26201": "Telekom DE", "26202": "Vodafone DE", "26203": "O2 DE",
+            "20801": "Orange FR", "20810": "SFR", "20820": "Bouygues",
+            "52501": "Singtel", "52503": "M1", "52505": "StarHub",
+            "50212": "Maxis", "50216": "DiGi", "50219": "Celcom",
+            "52003": "AIS", "52004": "TrueMove", "52005": "dtac",
+            "40445": "Airtel IN", "40420": "Vi IN", "405854": "Jio",
+            "25001": "MTS", "25002": "MegaFon", "25099": "Beeline",
+            "50501": "Telstra", "50502": "Optus", "50503": "Vodafone AU",
+            "302720": "Rogers", "302610": "Bell", "302220": "Telus",
+            "72405": "Claro BR", "72406": "Vivo BR", "72410": "TIM BR"
+        ]
+        if let hit = table[code] { return hit }
+        if mcc == "460" { return "中国大陆其它运营商" }
+        return fallback.isEmpty ? "未知运营商" : fallback
+    }
+
+    static func countryName(mcc: String, iso: String) -> String {
+        let table: [String: String] = [
+            "460": "中国", "454": "中国香港", "455": "中国澳门", "466": "中国台湾",
+            "440": "日本", "441": "日本", "450": "韩国",
+            "310": "美国", "311": "美国", "312": "美国", "313": "美国",
+            "302": "加拿大", "234": "英国", "235": "英国", "262": "德国",
+            "208": "法国", "222": "意大利", "214": "西班牙", "204": "荷兰",
+            "240": "瑞典", "242": "挪威", "238": "丹麦", "244": "芬兰",
+            "250": "俄罗斯", "255": "乌克兰", "286": "土耳其",
+            "525": "新加坡", "502": "马来西亚", "520": "泰国", "452": "越南",
+            "510": "印度尼西亚", "515": "菲律宾", "404": "印度", "405": "印度",
+            "505": "澳大利亚", "530": "新西兰", "724": "巴西", "722": "阿根廷",
+            "730": "智利", "732": "哥伦比亚", "602": "埃及", "420": "沙特阿拉伯",
+            "424": "阿联酋", "432": "伊朗"
+        ]
+        if let hit = table[mcc] { return hit }
+        return iso.isEmpty || iso == "—" ? "MCC \(mcc)" : iso
     }
 
     // MARK: - 单次测量

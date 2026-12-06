@@ -4,6 +4,8 @@ import Charts
 /// 手机信号检测：只关心蜂窝这一侧，不掺 Wi-Fi 的数据
 struct CellularCheckView: View {
     @StateObject private var cellular = CellularMonitor()
+    @State private var editingNumber = false
+    @State private var draftNumber = ""
 
     var body: some View {
         ScrollView {
@@ -38,6 +40,15 @@ struct CellularCheckView: View {
                 cellular.measure()
             }
         }
+        .alert("登记本机号码", isPresented: $editingNumber) {
+            TextField("例如 13800000000", text: $draftNumber)
+                .keyboardType(.phonePad)
+            Button("保存") { cellular.saveMyNumber(draftNumber) }
+            Button("清除", role: .destructive) { cellular.saveMyNumber("") }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("iOS 不向 App 提供 SIM 卡号码，这里只是你自己填的备注，只存在本机，不会上传。")
+        }
     }
 
     // MARK: - 当前状态
@@ -57,27 +68,49 @@ struct CellularCheckView: View {
                         .clipShape(Capsule())
                 }
 
-                ForEach(cellular.snapshot.carriers) { slot in
+                ForEach(Array(cellular.snapshot.carriers.enumerated()), id: \.element.id) { item in
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(slot.name)
-                                .font(.subheadline.weight(.semibold))
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(item.element.operatorName)
+                                .font(.title3.weight(.semibold))
                             Spacer()
-                            Text(slot.tech.isEmpty ? "—" : slot.tech)
+                            Text(item.element.tech.isEmpty ? "—" : item.element.tech)
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Color.black.opacity(0.05))
                                 .clipShape(Capsule())
                         }
+                        Text("卡 \(item.offset + 1) · 系统识别 \(item.element.name)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         HStack(spacing: 14) {
-                            Text("MCC-MNC \(slot.mccmnc)")
-                            Text("国家 \(slot.country)")
+                            Text("MCC-MNC \(item.element.mccmnc)")
+                            Text(item.element.countryName)
                         }
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
                     }
                     Divider()
+                }
+
+                HStack {
+                    Text("本机号码")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(cellular.myNumber.isEmpty ? "未登记" : cellular.myNumber)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(cellular.myNumber.isEmpty ? .secondary : .primary)
+                    Button {
+                        draftNumber = cellular.myNumber
+                        editingNumber = true
+                    } label: {
+                        Text(cellular.myNumber.isEmpty ? "登记" : "修改")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
 
                 row("数据模式", cellular.snapshot.dataMode)
@@ -414,7 +447,7 @@ struct CellularCheckView: View {
     }
 
     private var footnote: some View {
-        Text("iOS 不向 App 开放 dBm / RSRP、频段、小区号、漫游状态这些底层数据，所以强弱按实测延迟、抖动、丢包判断，比格数更贴近实际体验。")
+        Text("iOS 不向 App 开放 dBm / RSRP、频段、小区号、漫游状态，也不提供 SIM 卡号码，所以强弱按实测延迟、抖动、丢包判断，号码只能手动登记。")
             .font(.caption2)
             .foregroundStyle(.tertiary)
             .multilineTextAlignment(.center)
