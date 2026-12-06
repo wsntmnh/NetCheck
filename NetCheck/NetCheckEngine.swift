@@ -118,7 +118,7 @@ final class NetCheckEngine: ObservableObject {
                                   gateway: gatewaySample,
                                   external: externalSample,
                                   dnsAverage: dnsAverage,
-                                  dnsDetail: rawDns.map { DnsEntry(host: $0.0, ms: $0.1) })
+                                  dnsDetail: rawDns)
         stage = "完成"
         report = built
         isRunning = false
