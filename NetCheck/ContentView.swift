@@ -367,7 +367,7 @@ struct WiFiCheckView: View {
                                     Text(device.ip + subtitle(device))
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                        .lineLimit(2)
                                 }
                                 Spacer()
                                 Text(device.kind.rawValue)
@@ -409,6 +409,7 @@ struct WiFiCheckView: View {
 
     private func subtitle(_ device: LANDevice) -> String {
         var parts: [String] = []
+        if let mac = device.mac { parts.append(mac) }
         if !device.ports.isEmpty {
             parts.append(device.ports.prefix(6).map(String.init).joined(separator: "/"))
         }

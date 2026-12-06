@@ -43,6 +43,8 @@ struct LANDevice: Identifiable, Equatable {
     var httpTitle: String?      // 网页标题
     var httpServer: String?     // HTTP Server 头
     var sshBanner: String?      // SSH 版本串
+    var mac: String?            // ARP 表里的物理地址
+    var macVendor: String?      // 按 OUI 查到的厂商
     var isNew: Bool = false
 
     var displayName: String {
@@ -234,7 +236,17 @@ final class LANScanner: ObservableObject {
         }
         list.sort { (NetworkInfo.ipv4ToUInt($0.ip) ?? 0) < (NetworkInfo.ipv4ToUInt($1.ip) ?? 0) }
 
-        stage = "补全设备信息…"
+        // 探测过的设备一定会留下 ARP 记录，扫完再读
+        let arp = ARPTable.snapshot()
+        var hits = 0
+        for index in list.indices {
+            guard let mac = arp[list[index].ip] else { continue }
+            list[index].mac = mac
+            list[index].macVendor = ARPTable.vendor(mac)
+            hits += 1
+        }
+
+        stage = hits > 0 ? "补全设备信息…" : "补全设备信息…（ARP 表未放开）"
         enrich(list)
     }
 
@@ -357,7 +369,9 @@ final class LANScanner: ObservableObject {
             var parts = ["- \(device.ip)", device.displayName, device.kind.rawValue]
             if !device.ports.isEmpty { parts.append("端口 " + device.ports.map(String.init).joined(separator: ",")) }
             if device.isNew { parts.append("新设备") }
+            if let mac = device.mac { parts.append("MAC " + mac) }
             lines.append(parts.joined(separator: " | "))
+            if let vendor = device.macVendor, !vendor.isEmpty { lines.append("    厂商（OUI）：\(vendor)") }
             if let title = device.httpTitle, !title.isEmpty { lines.append("    网页标题：\(title)") }
             if let model = device.upnpModel, !model.isEmpty { lines.append("    型号：\(model)") }
             if let vendor = device.upnpVendor, !vendor.isEmpty { lines.append("    厂商：\(vendor)") }

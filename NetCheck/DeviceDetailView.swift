@@ -37,7 +37,7 @@ struct DeviceDetailView: View {
                     }
                     portCard
                     actionsCard
-                    Text("信息来自端口探测和 Bonjour 广播，只能说明这些端口有服务在应答，不代表设备型号或厂商。")
+                    Text("信息来自端口、Bonjour、UPnP、NetBIOS 和系统 ARP 表。ARP 表是 iOS 里唯一能拿到 MAC 的途径，系统版本不同可能返回空；MAC 里的厂商按 OUI 前缀查，随机化地址查不到。")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .multilineTextAlignment(.center)
@@ -93,6 +93,13 @@ struct DeviceDetailView: View {
                 row("类型推断", device.kind.rawValue)
                 Divider()
                 row("首次响应", device.latencyText)
+                Divider()
+                row("MAC 地址", device.mac ?? "系统未返回（iOS 不一定放开 ARP 表）")
+                if let mac = device.mac, ARPTable.isRandom(mac) {
+                    row("地址类型", "随机 / 私有地址（设备开了 Wi-Fi 隐私）")
+                } else if let vendor = device.macVendor {
+                    row("网卡厂商", vendor)
+                }
                 if let service = device.serviceType {
                     Divider()
                     row("Bonjour 服务", service.replacingOccurrences(of: ".", with: ""))
@@ -359,6 +366,8 @@ struct DeviceDetailView: View {
         if let value = device.upnpModel { lines.append("型号：\(value)") }
         if let value = device.httpTitle { lines.append("网页标题：\(value)") }
         if let value = device.sshBanner { lines.append("SSH：\(value)") }
+        if let value = device.mac { lines.append("MAC：\(value)") }
+        if let value = device.macVendor { lines.append("网卡厂商：\(value)") }
         return lines.joined(separator: "\n")
     }
 
